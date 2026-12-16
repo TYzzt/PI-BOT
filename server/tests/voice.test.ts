@@ -375,9 +375,12 @@ test("dedicated OpenAI voice ignores the text provider, keeps separate credentia
     assert.equal(hello.screen_model, "screen-test");
     assert.ok(update.session.tools.some((tool: any) => tool.name === "phone_screen"));
     const share = randomUUID();
+    // Use the effective pause acknowledged by the proxy, even if it overrides the request.
+    rt.send({ type: "session.updated", session: { audio: { input: { turn_detection: { type: "server_vad", silence_duration_ms: 550 } } } } });
     call.send({ type: "screen.start", share, mode: "guide", follow: false });
     call.send({ type: "ping" });
     await call.next(f => f.type === "pong");
+    await rt.next(f => f.type === "session.update" && f.session.audio.input.turn_detection.silence_duration_ms === 1200);
     await rt.next(f => f.item?.role === "system" && f.item.content[0].text.includes("已开启屏幕共享"));
     rt.send({ type: "response.function_call_arguments.done", call_id: "look", name: "phone_screen",
       arguments: JSON.stringify({ question: "设置在哪里？", action: "observe" }) });
@@ -394,6 +397,7 @@ test("dedicated OpenAI voice ignores the text provider, keeps separate credentia
     const reply = await rt.next(f => f.item?.call_id === "look");
     assert.deepEqual(JSON.parse(reply.item.output), { observation: "点这里", status: "marked" });
     call.send({ type: "screen.stop", share });
+    await rt.next(f => f.type === "session.update" && f.session.audio.input.turn_detection.silence_duration_ms === 550);
     rt.send({ type: "response.output_audio_transcript.delta", delta: "How are you doing today?" });
     rt.send({ type: "response.output_audio.delta", delta: Buffer.alloc(4800).toString("base64") });
     rt.send({ type: "input_audio_buffer.speech_started", item_id: "echo" });

@@ -345,6 +345,8 @@ function closeWith(ws: WebSocket, error: unknown) {
 type VoiceTool = { call_id: string; name: string; arguments: string; turn: number; share?: string };
 class VoiceSession {
   private readonly echo = new TranscriptEchoGuard();
+  private originalPause?: number;
+  private sharingPause = false;
   private readonly screenCalls = new Set<string>();
   private turn = 0;
   private suppressEcho = false;
@@ -396,7 +398,9 @@ class VoiceSession {
   get runId() { return this.call.runId; }
   adopt(ws: WebSocket) {
     this.turn++;
+    const sharing = this.screen.shareId;
     this.screen.stop();
+    if (sharing) this.notifySharing();
     clearTimeout(this.grace);
     this.grace = undefined;
     if (this.client && this.client !== ws) {
@@ -552,8 +556,18 @@ class VoiceSession {
     else if (message.type === "barge") this.barge();
     else if (message.type === "playback_idle") this.notePlaybackIdle();
   }
+  private updateSharingPause() {
+    if (this.originalPause === undefined || this.originalPause >= 1200) return;
+    const active = !!this.screen.shareId;
+    if (active === this.sharingPause) return;
+    this.sharingPause = active;
+    // Keep a two-part question in one turn. Restore the provider's own value on stop.
+    const turn_detection = { type: "server_vad", silence_duration_ms: active ? 1200 : this.originalPause };
+    this.upstreamSend({ type: "session.update", session: { type: "realtime", audio: { input: { turn_detection } } } });
+  }
   private notifySharing() {
     if (this.s.voiceProtocol !== "openai" || this.provider() === "bailian") return;
+    this.updateSharingPause();
     const text = this.screen.shareId
       ? "安卓手机已开启屏幕共享。用户问能看到吗、这是什么或屏幕内容时，先调用 phone_screen，使用 observe 读取当前画面再回答。共享本身不授权任何操作。"
       : "手机屏幕共享已停止，不再根据此前画面回答。";
@@ -568,7 +582,15 @@ class VoiceSession {
     let event: Row;
     try { event = JSON.parse(data.toString()); } catch { return; }
     const type = String(event.type ?? "");
-    if (type === "session.updated" && this.phase === "connecting") this.setPhase("listening");
+    if (type === "session.updated") {
+      if (this.phase === "connecting") this.setPhase("listening");
+      const vad = event.session?.audio?.input?.turn_detection;
+      if (this.call.android && this.s.voiceProtocol === "openai" && this.provider() !== "bailian" &&
+          this.originalPause === undefined && vad?.type === "server_vad" && Number.isInteger(vad.silence_duration_ms)) {
+        this.originalPause = vad.silence_duration_ms;
+        this.updateSharingPause();
+      }
+    }
     else if (type === "conversation.created" && event.conversation?.id) this.conversationId = String(event.conversation.id);
     else if (type === "input_audio_buffer.speech_started") {
       this.suppressEcho = false;
