@@ -137,7 +137,7 @@ async function mockRealtime() {
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
   const port = (http.address() as { port: number }).port;
   return {
-    connections, summaryAuth, images,
+    connections, summaryAuth, images, messages,
     baseUrl: `http://127.0.0.1:${port}/v1`,
     realtimeUrl: `ws://127.0.0.1:${port}/v1/realtime`,
     send: (frame: object) => upstream?.send(JSON.stringify(frame)),
@@ -394,6 +394,9 @@ test("dedicated OpenAI voice ignores the text provider, keeps separate credentia
     rt.send({ type: "input_audio_buffer.speech_started", item_id: "echo" });
     rt.send({ type: "conversation.item.input_audio_transcription.completed", item_id: "echo", transcript: "How are you doing today?" });
     await rt.next(f => f.type === "conversation.item.delete" && f.item_id === "echo");
+    assert.equal(rt.messages.filter(f => f.type === "response.cancel").length, 0);
+    rt.send({ type: "response.created" });
+    await rt.next(f => f.type === "response.cancel");
     rt.send({ type: "response.done", response: { status: "cancelled" } });
     assert.equal((await db.tx(tx => tx.rows("SELECT 1 FROM bot_messages WHERE run_id=$1 AND role='user' AND content=$2", [hello.call_id, "How are you doing today?"]))).length, 0);
     await eventually(async () => call!.audio.length > 0);

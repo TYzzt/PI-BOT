@@ -359,6 +359,7 @@ class VoiceSession {
   private playbackIdle = true;
   private playbackWaiters: (() => void)[] = [];
   private responseOpen = false;
+  private cancellationSent = false;
   private tools: VoiceTool[] = [];
   private chain: Promise<unknown> = Promise.resolve();
   private announcements: { taskId: string; text: string }[] = [];
@@ -570,7 +571,8 @@ class VoiceSession {
     }
     else if (type === "response.created") {
       this.responseOpen = true;
-      if (this.suppressEcho) { this.upstreamSend({ type: "response.cancel" }); return; }
+      this.cancellationSent = false;
+      if (this.suppressEcho) { this.cancelResponse(); return; }
       this.setPhase(this.tools.length ? "thinking" : "speaking");
     }
     else if ((type === "response.output_text.delta" || type === "response.text.delta" || type === "response.output_audio_transcript.delta" || type === "response.audio_transcript.delta") && event.delta) this.assistant = (this.assistant + String(event.delta)).slice(0, 8000);
@@ -601,13 +603,19 @@ class VoiceSession {
       this.enqueue(() => this.afterResponse(cancelled, clientPresent, tools));
     } else if (type === "error" && !this.responseOpen && this.phase === "connecting") void this.finish("failed", "upstream");
   }
+  private cancelResponse() {
+    // Local barge-in and upstream VAD may report the same interruption.
+    if (this.s.voiceProtocol === "openai" && (!this.responseOpen || this.cancellationSent)) return;
+    this.cancellationSent = true;
+    this.upstreamSend({ type: "response.cancel" });
+  }
   private barge() {
     this.turn++;
     this.screen.cancel();
     jsonSend(this.client, { type: "clear" });
     this.playbackIdle = true;
     this.notePlaybackIdle();
-    if (this.upstream?.readyState === 1) this.upstream.send(JSON.stringify({ type: "response.cancel" }));
+    this.cancelResponse();
     if (this.speakingTask) {
       this.announcements.unshift(this.speakingTask);
       this.speakingTask = undefined;
