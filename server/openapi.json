@@ -3203,6 +3203,18 @@
                     "type": "string",
                     "maxLength": 8000
                   },
+                  "voice_pause_ms": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 300,
+                        "maximum": 3000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "model_id": {
                     "anyOf": [
                       {
@@ -3373,6 +3385,18 @@
                     "default": "",
                     "type": "string",
                     "maxLength": 8000
+                  },
+                  "voice_pause_ms": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 300,
+                        "maximum": 3000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "model_id": {
                     "anyOf": [

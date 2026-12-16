@@ -75,6 +75,7 @@ fun BotEditorScreen(repository: PiBotRepository, botId: String?, onDone: (String
     val existing = remember(botId) { botId?.let { id -> repository.bots.value?.firstOrNull { it.id == id } } }
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var persona by remember { mutableStateOf(existing?.persona ?: "") }
+    var pause by remember { mutableStateOf(existing?.voicePauseMs) }
     var modelId by remember { mutableStateOf(existing?.modelId) }
     var avatar by remember { mutableStateOf(existing?.avatar?.normalized() ?: avatarFor(UUID.randomUUID().toString())) }
     var models by remember { mutableStateOf<List<Model>>(emptyList()) }
@@ -91,7 +92,7 @@ fun BotEditorScreen(repository: PiBotRepository, botId: String?, onDone: (String
         error = null
         scope.launch {
             try {
-                val input = BotInput(name.trim(), persona.trim(), modelId, avatar)
+                val input = BotInput(name.trim(), persona.trim(), modelId, avatar, voicePauseMs = pause)
                 val bot = if (botId == null) repository.createBot(input) else repository.updateBot(botId, input)
                 onDone(bot.id)
             } catch (e: Exception) {
@@ -150,6 +151,15 @@ fun BotEditorScreen(repository: PiBotRepository, botId: String?, onDone: (String
             )
             Spacer(Modifier.height(12.dp))
             ModelPicker(models, modelId, "模型") { modelId = it }
+
+            Section("通话时等我说完")
+            Text("停顿多久后开始回答。练口语时可选较长时间，下一通电话生效。", color = Muted)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((duration, label) in listOf(null to "默认", 1000 to "1 秒", 2200 to "2.2 秒", 3000 to "3 秒")) {
+                    androidx.compose.material3.FilterChip(selected = pause == duration, onClick = { pause = duration },
+                        label = { Text(label) })
+                }
+            }
 
             Section("造型")
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -139,6 +139,7 @@ data class Bot(
     @SerialName("cli_profile") val cliProfile: String? = null,
     @SerialName("cli_directory") val cliDirectory: String? = null,
     @SerialName("cli_device_id") val cliDeviceId: String? = null,
+    @SerialName("voice_pause_ms") val voicePauseMs: Int? = null,
 )
 
 @Serializable
@@ -285,6 +286,7 @@ data class BotInput(
     @SerialName("model_id") val modelId: String? = null,
     val avatar: Avatar,
     @SerialName("execution_device_id") val executionDeviceId: String? = null,
+    @SerialName("voice_pause_ms") val voicePauseMs: Int? = null,
 )
 
 @Serializable

@@ -40,6 +40,7 @@ export const avatarSchema = z.object({
 export const botInput = z.object({
   name: z.string().trim().min(1).max(40),
   persona: z.string().max(8000).default(""),
+  voice_pause_ms: z.number().int().min(300).max(3000).nullable().optional(),
   model_id: z.string().uuid().nullable().optional(),
   execution_device_id: z.string().uuid().nullable().optional(),
   runtime: z.literal("pi").optional(),
@@ -219,6 +220,7 @@ export async function botOut(tx: Tx, b: Row) {
     name: b.name,
     slug: b.slug,
     persona: b.persona,
+    voice_pause_ms: b.voice_pause_ms ?? null,
     model_id: b.model_id,
     runtime: b.runtime ?? "pi",
     cli_profile: b.cli_profile ?? null,
@@ -273,6 +275,7 @@ export async function createBot(
     name: input.name,
     slug,
     persona: input.persona,
+    voice_pause_ms: input.voice_pause_ms ?? null,
     model_id: input.model_id ?? null,
     execution_device_id: null,
     runtime: "pi",
@@ -296,6 +299,7 @@ export async function updateBot(
   return tx.update("bots", botId, {
     name: patch.name,
     persona: patch.persona,
+    voice_pause_ms: patch.voice_pause_ms,
     model_id: patch.model_id,
     execution_device_id: undefined,
     avatar: patch.avatar,
@@ -835,6 +839,12 @@ export async function markRunning(tx: Tx, runId: string) {
     [runId],
   );
 }
+/** The dispatcher and worker can both win the lease-expiry race. */
+export async function expireVoiceRun(tx: Tx, run: Row) {
+  await finishRun(tx, run.run_id, "failed", "语音通话已中断", "语音通话已中断");
+  await tx.rows("UPDATE bot_messages SET visibility='public' WHERE message_id=$1", [run.assistant_message_id]);
+}
+
 export async function finishRun(
   tx: Tx,
   runId: string,

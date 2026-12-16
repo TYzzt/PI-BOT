@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Pi Bot</string>
+    <string name="phone_assist">Pi Bot 手机协助</string>
+    <string name="phone_assist_description">在你主动开启通话中的协助操作时，核对屏幕目标，并在你逐次确认后点击控件或翻页。停止共享后不再访问窗口。</string>
 </resources>

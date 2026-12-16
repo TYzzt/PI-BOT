@@ -690,7 +690,7 @@ private fun CallOverlay(bot: Bot, call: LiveCall, onMute: (Boolean) -> Unit, onH
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        PiBotFace(bot.avatar, mood, 180.dp, seed = seedOf(bot.id), botId = bot.id)
+        PiBotFace(bot.avatar, mood, if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 650) 110.dp else 180.dp, seed = seedOf(bot.id), botId = bot.id)
         Spacer(Modifier.height(16.dp))
         Text(bot.name, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
@@ -702,6 +702,7 @@ private fun CallOverlay(bot: Bot, call: LiveCall, onMute: (Boolean) -> Unit, onH
             OutlinedButton(onClick = { onMute(!call.muted) }) { Text(if (call.muted) "取消静音" else "静音") }
             Button(onClick = onHangup, colors = ButtonDefaults.buttonColors(containerColor = Danger, contentColor = Color.White)) { Text("挂断") }
         }
+        call.callId?.let { androidx.compose.runtime.key(it) { PhoneScreenControls(it) } }
     }
 }
 

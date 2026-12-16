@@ -1,3 +1,26 @@
+/** Match only long, near-verbatim fragments that started during speaker playback. */
+export class TranscriptEchoGuard {
+  private candidate?: { id: string; reference: string; at: number };
+  private lastOutput = "";
+  private lastAudio = -Infinity;
+
+  audio(now: number) { this.lastAudio = now; }
+  completed(text: string) { this.lastOutput = text.slice(-2000); }
+  started(id: string, partial: string, playing: boolean, now: number) {
+    this.candidate = id && playing && now - this.lastAudio < 2000
+      ? { id, reference: partial.trim() || this.lastOutput, at: now } : undefined;
+  }
+  echoed(id: string, text: string, now: number) {
+    const match = this.candidate;
+    if (!match || match.id !== id) return false;
+    this.candidate = undefined;
+    if (now - match.at > 12000) return false;
+    const normalize = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    const said = normalize(text);
+    return said.length >= 10 && normalize(match.reference).includes(said);
+  }
+}
+
 /** Stateful PCM16 mono conversion; preserves fractional position across WS chunks. */
 export class PcmResampler {
   private tail = Buffer.alloc(0);

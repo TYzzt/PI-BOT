@@ -38,29 +38,28 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.math.min
-import kotlin.math.sqrt
+import android.os.SystemClock
 
 /** Foreground microphone call. Audio stays on the device; the server relays it to the voice model. */
 class VoiceCallService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val running = AtomicBoolean(false)
     private val client = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
-    private var socket: WebSocket? = null
+    @Volatile private var socket: WebSocket? = null
     private var recorder: AudioRecord? = null
     private var player: AudioTrack? = null
     private var canceller: AcousticEchoCanceler? = null
     private var audioRoute: CallAudioRoute? = null
     private var botId: String? = null
     private var callId: String? = null
-    private var muted = false
+    @Volatile private var muted = false
     private var hungUp = false
     private var startedAt = 0L
     private var droppedAt = 0L
     private var attempts = 0
-    private var writtenSamples = 0
-    private var loudSince = 0L
-    private var lastBarge = 0L
-    private var sawPlayback = false
+    @Volatile private var writtenSamples = 0
+    @Volatile private var sawPlayback = false
+    private val echo = PlaybackEchoGate()
     private val audioLock = Any()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -92,6 +91,7 @@ class VoiceCallService : Service() {
         hungUp = true
         running.set(false)
         handler.removeCallbacksAndMessages(null)
+        ScreenLink.detach(socket)
         socket?.cancel()
         socket = null
         releaseAudio()
@@ -166,24 +166,18 @@ class VoiceCallService : Service() {
     }
 
     private fun capture(record: AudioRecord) {
-        val buffer = ByteArray(3200)
+        val buffer = ByteArray(1280) // 40 ms at 16 kHz, PCM16 mono
         while (running.get()) {
             val read = record.read(buffer, 0, buffer.size)
             if (read <= 0) continue
-            if (!muted) socket?.send(buffer.toByteString(0, read))
-            maybeBarge(buffer, read)
-        }
-    }
-
-    private fun maybeBarge(buffer: ByteArray, length: Int) {
-        if (muted || !playing()) { loudSince = 0L; return }
-        val now = System.currentTimeMillis()
-        if (energy(buffer, length) < 1800) { loudSince = 0L; return }
-        if (loudSince == 0L) loudSince = now
-        else if (now - loudSince >= 200 && now - lastBarge > 800) {
-            lastBarge = now
-            loudSince = 0L
-            sendJson("""{"type":"barge"}""")
+            if (muted) continue
+            val input = echo.mic(buffer.copyOf(read), playing(), SystemClock.elapsedRealtime())
+            if (muted || !running.get()) continue
+            if (input.interrupt) {
+                sendJson("""{"type":"barge"}""")
+                clearPlayback()
+            }
+            if (input.pcm.isNotEmpty()) socket?.send(input.pcm.toByteString())
         }
     }
 
@@ -206,6 +200,7 @@ class VoiceCallService : Service() {
         synchronized(audioLock) {
             val track = player ?: return
             val data = bytes.toByteArray()
+            echo.playback(data, SystemClock.elapsedRealtime())
             val wrote = track.write(data, 0, data.size)
             if (wrote > 0) writtenSamples += wrote / 2
             sawPlayback = true
@@ -220,7 +215,6 @@ class VoiceCallService : Service() {
             track.play()
             writtenSamples = track.playbackHeadPosition
             sawPlayback = false
-            loudSince = 0L
         }
         sendJson("""{"type":"playback_idle"}""")
     }
@@ -246,9 +240,16 @@ class VoiceCallService : Service() {
     private fun onControl(webSocket: WebSocket, text: String) {
         if (webSocket !== socket) return
         val message = runCatching { API_JSON.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
-        when (message["type"]?.jsonPrimitive?.contentOrNull) {
+        val type = message["type"]?.jsonPrimitive?.contentOrNull ?: return
+        if (type.startsWith("screen.")) {
+            ScreenLink.receive(webSocket, message)
+            return
+        }
+        when (type) {
             "hello" -> {
                 callId = message["call_id"]?.jsonPrimitive?.contentOrNull ?: callId
+                val model = message["screen_model"]?.jsonPrimitive?.contentOrNull
+                if (model != null && callId != null && webSocket === socket) ScreenLink.attach(webSocket, callId!!, model)
                 attempts = 0
                 droppedAt = 0L
                 if (startedAt == 0L) startedAt = System.currentTimeMillis()
@@ -263,6 +264,7 @@ class VoiceCallService : Service() {
 
     private fun detach(webSocket: WebSocket) {
         synchronized(this) { if (socket !== webSocket) return; socket = null }
+        ScreenLink.detach(webSocket)
         if (hungUp) return
         if (callId == null) {
             val detail = botId?.let { id -> repository().liveCall.value?.takeIf { it.botId == id }?.error }
@@ -279,6 +281,7 @@ class VoiceCallService : Service() {
 
     private fun setMuted(next: Boolean) {
         muted = next
+        echo.reset()
         sendJson("""{"type":"mute","on":$next}""")
         publish(muted = next)
     }
@@ -299,6 +302,7 @@ class VoiceCallService : Service() {
         if (!hungUp) hungUp = true
         running.set(false)
         handler.removeCallbacksAndMessages(null)
+        ScreenLink.detach(socket)
         socket?.close(1000, reason)
         socket = null
         releaseAudio()
@@ -363,17 +367,4 @@ class VoiceCallService : Service() {
         private const val RATE = 16000
         private const val GRACE_MS = 15_000L
     }
-}
-
-private fun energy(buffer: ByteArray, length: Int): Int {
-    var sum = 0.0
-    var count = 0
-    var index = 0
-    while (index + 1 < length) {
-        val sample = ((buffer[index].toInt() and 0xff) or (buffer[index + 1].toInt() shl 8)).toShort().toInt()
-        sum += sample * sample
-        count += 1
-        index += 2
-    }
-    return if (count == 0) 0 else sqrt(sum / count).toInt()
 }

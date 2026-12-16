@@ -87,8 +87,19 @@ function clientSocket(url: string) {
 async function mockRealtime() {
   const connections: Array<{ authorization?: string }> = [];
   const summaryAuth: Array<string | undefined> = [];
-  const http = createServer((req, res) => {
+  const images: any[] = [];
+  const http = createServer(async (req, res) => {
     if ((req.url ?? "").startsWith("/v1/responses")) {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      const body = JSON.parse(raw);
+      if (Array.isArray(body.input?.[1]?.content)) {
+        images.push({ body, auth: req.headers.authorization });
+        res.writeHead(200, { "content-type": "application/json" });
+        const text = JSON.stringify({ answer: "点这里", target: { x: 0.5, y: 0.45, label: "设置" } });
+        res.end(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text }] }] }));
+        return;
+      }
       summaryAuth.push(req.headers.authorization);
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "通话总结：打过招呼。" }] }], usage: { input_tokens: 3, output_tokens: 5 } }));
@@ -126,7 +137,7 @@ async function mockRealtime() {
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
   const port = (http.address() as { port: number }).port;
   return {
-    connections, summaryAuth,
+    connections, summaryAuth, images,
     baseUrl: `http://127.0.0.1:${port}/v1`,
     realtimeUrl: `ws://127.0.0.1:${port}/v1/realtime`,
     send: (frame: object) => upstream?.send(JSON.stringify(frame)),
@@ -150,6 +161,7 @@ before(async () => {
   realtime = await mockRealtime();
   const env = {
     PI_BOT_DATABASE_URL: TEST_DB,
+    PI_BOT_LOCAL_WORK_ROOT: "/tmp/pibot-voice-test",
     PI_BOT_ADMIN_PASSWORD: "admin-password",
     PI_BOT_JWT_SECRET: "j".repeat(40),
     PI_BOT_VAULT_FILE: vaultFile(dir.path),
@@ -336,15 +348,16 @@ test("dedicated OpenAI voice ignores the text provider, keeps separate credentia
       name: "Keep text model", base_url: rt.baseUrl, provider_model: "text-summary", api_key: "sk-summary", context_window: 32000, max_tokens: 1000,
     } });
     assert.equal(voice.status, 200);
-    const bot = await api("POST", "/bots", { token, body: { name: "OpenAI phone", model_id: text.json.id } });
+    const bot = await api("POST", "/bots", { token, body: { name: "OpenAI phone", model_id: text.json.id, voice_pause_ms: 2200 } });
     assert.equal(bot.status, 200);
+    assert.equal(bot.json.voice_pause_ms, 2200);
     // Use the mock endpoint with a different stored text provider to catch accidental
     // protocol selection from the summary model rather than the dedicated voice row.
     await db.tx(tx => tx.rows("UPDATE models SET provider='bailian' WHERE model_id=$1", [text.json.id]));
     s.voiceProtocol = "openai";
     s.voiceModelId = voice.json.id;
     s.voiceRealtimeUrl = rt.realtimeUrl + "?model=gpt-realtime";
-    call = clientSocket(`${base.replace(/^http/, "ws")}/ws/voice?token=${token}&bot=${bot.json.id}`);
+    call = clientSocket(`${base.replace(/^http/, "ws")}/ws/voice?token=${token}&bot=${bot.json.id}&client=android`);
     await call.opened;
     const hello = await call.next(f => f.type === "hello");
     assert.equal(hello.sample_rate, 16000);
@@ -353,7 +366,38 @@ test("dedicated OpenAI voice ignores the text provider, keeps separate credentia
     assert.equal(update.session.type, "realtime");
     assert.equal(update.session.model, "gpt-realtime");
     assert.equal(update.session.audio.input.format.rate, 24000);
+    assert.equal(update.session.audio.input.turn_detection.silence_duration_ms, 2200);
     assert.equal(update.session.audio.output.voice, "marin");
+    assert.equal(hello.screen_model, "text-summary");
+    assert.ok(update.session.tools.some((tool: any) => tool.name === "phone_screen"));
+    const share = randomUUID();
+    call.send({ type: "screen.start", share, mode: "guide", follow: false });
+    call.send({ type: "ping" });
+    await call.next(f => f.type === "pong");
+    rt.send({ type: "response.function_call_arguments.done", call_id: "look", name: "phone_screen",
+      arguments: JSON.stringify({ question: "设置在哪里？", action: "observe" }) });
+    rt.send({ type: "response.done", response: { status: "completed" } });
+    const capture = await call.next(f => f.type === "screen.capture");
+    assert.equal(capture.share, share);
+    call.send({ type: "screen.frame", share, id: capture.id, jpeg: "/9j/2Q==" });
+    const mark = await call.next(f => f.type === "screen.result");
+    assert.equal(mark.target.label, "设置");
+    assert.equal(rt.images[0].auth, "Bearer sk-summary");
+    assert.equal(rt.images[0].body.store, false);
+    assert.equal(rt.images[0].body.input[1].content[1].image_url, "data:image/jpeg;base64,/9j/2Q==");
+    call.send({ type: "screen.ack", share, id: capture.id, status: "marked" });
+    const reply = await rt.next(f => f.item?.call_id === "look");
+    assert.deepEqual(JSON.parse(reply.item.output), { observation: "点这里", status: "marked" });
+    call.send({ type: "screen.stop", share });
+    rt.send({ type: "response.output_audio_transcript.delta", delta: "How are you doing today?" });
+    rt.send({ type: "response.output_audio.delta", delta: Buffer.alloc(4800).toString("base64") });
+    rt.send({ type: "input_audio_buffer.speech_started", item_id: "echo" });
+    rt.send({ type: "conversation.item.input_audio_transcription.completed", item_id: "echo", transcript: "How are you doing today?" });
+    await rt.next(f => f.type === "conversation.item.delete" && f.item_id === "echo");
+    rt.send({ type: "response.done", response: { status: "cancelled" } });
+    assert.equal((await db.tx(tx => tx.rows("SELECT 1 FROM bot_messages WHERE run_id=$1 AND role='user' AND content=$2", [hello.call_id, "How are you doing today?"]))).length, 0);
+    await eventually(async () => call!.audio.length > 0);
+    call.audio.splice(0);
     assert.equal(update.session.turn_detection, undefined);
     call.ws.send(Buffer.alloc(3200));
     const input = await rt.next(f => f.type === "input_audio_buffer.append");

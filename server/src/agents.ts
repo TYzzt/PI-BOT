@@ -7,7 +7,7 @@ import { fail, type Database, type Row, type Tx } from "./db.js";
 import type { Settings } from "./config.js";
 import type { Hub } from "./hub.js";
 import type { LlmClaims } from "./security.js";
-import { ACTIVE, MAX_DELEGATION_DEPTH, delegationChain, insertRun, resolveModel, finishRun } from "./bots.js";
+import { ACTIVE, MAX_DELEGATION_DEPTH, delegationChain, insertRun, resolveModel, finishRun, expireVoiceRun } from "./bots.js";
 import { cancelRun } from "./runs.js";
 import { AutomationScheduler } from "./automations.js";
 import { TASK_CONCURRENCY, resumeExecution } from "./scheduling.js";
@@ -404,7 +404,10 @@ export class AgentDispatcher {
       const expired = await tx.rows(`SELECT r.* FROM bot_runs r WHERE r.status IN ('running','waiting_approval')
         AND ((r.executor='cloud' AND r.lease_until<now()) OR r.deadline_at<now())
         FOR NO KEY UPDATE SKIP LOCKED`);
-      for (const run of expired) await finishRun(tx, run.run_id, "failed", "执行已中断，请核实结果后重新安排");
+      for (const run of expired) {
+        if (run.origin === "voice") await expireVoiceRun(tx, run);
+        else await finishRun(tx, run.run_id, "failed", "执行已中断，请核实结果后重新安排");
+      }
       // A live execution must not be hidden or failed because its metadata/link drifted.
       const repaired = await tx.rows(`UPDATE agent_tasks t SET child_run_id=r.run_id,updated_at=now()
         FROM bot_runs r WHERE t.child_run_id IS NULL AND r.task_id=t.task_id AND r.origin='agent'

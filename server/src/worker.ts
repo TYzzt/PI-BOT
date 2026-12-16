@@ -3,6 +3,7 @@ import { errorInfo, toolDescriptor, type AppError } from "@pi-bot/runtime-contra
 import { randomUUID } from "node:crypto";
 import {
   buildContext,
+  expireVoiceRun,
   finishRun,
   recordTool,
   setContent,
@@ -87,10 +88,7 @@ export class Worker {
       );
       for (const r of stale) {
         if (r.origin === "voice") {
-          await finishRun(tx, r.run_id, "failed", "语音通话已中断", "语音通话已中断");
-          await tx.rows("UPDATE bot_messages SET visibility='public' WHERE message_id=$1", [
-            r.assistant_message_id,
-          ]);
+          await expireVoiceRun(tx, r);
         } else await finishRun(tx, r.run_id, "failed", "云端执行中断，请重新发送");
       }
       const candidates = await tx.rows(

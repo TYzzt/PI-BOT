@@ -263,11 +263,13 @@ export async function proxyResponses(
 export async function complete(
   model: Row,
   key: string,
-  messages: { role: string; content: string }[],
+  messages: { role: string; content: string | ({ type: "input_text"; text: string } | { type: "input_image"; image_url: string })[] }[],
   maxTokens: number,
   timeoutMs = 60000,
+  cancellation?: AbortSignal,
 ) {
-  const signal = AbortSignal.timeout(timeoutMs);
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = cancellation ? AbortSignal.any([timeout, cancellation]) : timeout;
   const response = await fetch(endpoint(model), {
     method: "POST",
     headers: {
