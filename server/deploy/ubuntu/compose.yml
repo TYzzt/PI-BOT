@@ -8,6 +8,7 @@ x-app: &app
     options: {max-size: "10m", max-file: "3"}
 
 x-env: &env
+  PI_BOT_SCREEN_MODEL_ID: ${PI_BOT_SCREEN_MODEL_ID:-}
   PI_BOT_FCM_PROJECT_ID: ${PI_BOT_FCM_PROJECT_ID:-}
   PI_BOT_REMOTE_BACKEND: ${PI_BOT_REMOTE_BACKEND:-local}
   PI_BOT_LOCAL_WORK_ROOT: ${PI_BOT_LOCAL_WORK_ROOT:-/data/workspaces}

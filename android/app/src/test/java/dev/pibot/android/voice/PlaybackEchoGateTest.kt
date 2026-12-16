@@ -37,6 +37,17 @@ class PlaybackEchoGateTest {
         assertArrayEquals(quiet, gate.mic(quiet, false, 900).pcm)
     }
 
+    @Test fun speakerProtectionBlocksDistortedOutputAndTailWithoutBlockingNextTurn() {
+        val gate = PlaybackEchoGate()
+        val loud = pcm(List(640) { if (it % 3 == 0) -16000 else 16000 })
+        for (i in 0..20) {
+            val result = gate.mic(loud, i <= 11, i * 40L, protectSpeaker = true)
+            assertFalse(result.interrupt)
+            assertArrayEquals(ByteArray(1280), result.pcm)
+        }
+        assertArrayEquals(loud, gate.mic(loud, false, 840, protectSpeaker = true).pcm)
+    }
+
     @Test fun mutingDiscardsBufferedSpeech() {
         val gate = PlaybackEchoGate()
         gate.mic(pcm(List(640) { 1500 }), true, 100)

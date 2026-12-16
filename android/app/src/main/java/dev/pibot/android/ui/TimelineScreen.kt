@@ -1,6 +1,9 @@
 package dev.pibot.android.ui
 
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Switch
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import dev.pibot.android.domain.isPending
@@ -669,6 +672,8 @@ private fun ApprovalCard(approval: Approval, onDecide: suspend (String) -> Unit)
 
 @Composable
 private fun CallOverlay(bot: Bot, call: LiveCall, onMute: (Boolean) -> Unit, onHangup: () -> Unit) {
+    val context = LocalContext.current
+    var speakerProtection by rememberSaveable(call.callId) { mutableStateOf(true) }
     val now = rememberNow(1_000)
     val phase = when (call.phase) {
         "connecting" -> "接通中"
@@ -686,7 +691,7 @@ private fun CallOverlay(bot: Bot, call: LiveCall, onMute: (Boolean) -> Unit, onH
     val seconds = (elapsed / 1000).coerceAtLeast(0)
     val clock = "%02d:%02d".format(seconds / 60, seconds % 60)
     Column(
-        Modifier.fillMaxSize().navigationBarsPadding().padding(24.dp),
+        Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -701,6 +706,17 @@ private fun CallOverlay(bot: Bot, call: LiveCall, onMute: (Boolean) -> Unit, onH
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = { onMute(!call.muted) }) { Text(if (call.muted) "取消静音" else "静音") }
             Button(onClick = onHangup, colors = ButtonDefaults.buttonColors(containerColor = Danger, contentColor = Color.White)) { Text("挂断") }
+        }
+        if (call.callId != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("外放防回声")
+                Switch(checked = speakerProtection, onCheckedChange = {
+                    speakerProtection = it
+                    VoiceCallService.protect(context, it)
+                })
+                TextButton(onClick = { VoiceCallService.interrupt(context) }) { Text("打断") }
+            }
+            Text(if (speakerProtection) "播报时暂停收音，点「打断」后说话" else "可以直接插话，建议佩戴耳机", style = MaterialTheme.typography.bodySmall)
         }
         call.callId?.let { androidx.compose.runtime.key(it) { PhoneScreenControls(it) } }
     }

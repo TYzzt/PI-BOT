@@ -336,7 +336,7 @@ test("a dropped call ends after the grace period and an expired voice lease is a
 
 test("dedicated OpenAI voice ignores the text provider, keeps separate credentials and converts PCM", { skip }, async () => {
   const rt = await mockRealtime();
-  const previous = { voiceProtocol: s.voiceProtocol, voiceRealtimeUrl: s.voiceRealtimeUrl, voiceModelId: s.voiceModelId };
+  const previous = { screenModelId: s.screenModelId, voiceProtocol: s.voiceProtocol, voiceRealtimeUrl: s.voiceRealtimeUrl, voiceModelId: s.voiceModelId };
   let call: ReturnType<typeof clientSocket> | undefined;
   try {
     const admin = await api("POST", "/auth/login", { body: { username: "admin", password: "admin-password" } });
@@ -355,6 +355,10 @@ test("dedicated OpenAI voice ignores the text provider, keeps separate credentia
     // protocol selection from the summary model rather than the dedicated voice row.
     await db.tx(tx => tx.rows("UPDATE models SET provider='bailian' WHERE model_id=$1", [text.json.id]));
     s.voiceProtocol = "openai";
+    const vision = await api("POST", "/admin/api/models", { token, body: {
+      name: "Screen only", base_url: rt.baseUrl, provider_model: "screen-test", api_key: "sk-screen", context_window: 32000, max_tokens: 1000,
+    } });
+    s.screenModelId = vision.json.id;
     s.voiceModelId = voice.json.id;
     s.voiceRealtimeUrl = rt.realtimeUrl + "?model=gpt-realtime";
     call = clientSocket(`${base.replace(/^http/, "ws")}/ws/voice?token=${token}&bot=${bot.json.id}&client=android`);
@@ -368,12 +372,13 @@ test("dedicated OpenAI voice ignores the text provider, keeps separate credentia
     assert.equal(update.session.audio.input.format.rate, 24000);
     assert.equal(update.session.audio.input.turn_detection.silence_duration_ms, 2200);
     assert.equal(update.session.audio.output.voice, "marin");
-    assert.equal(hello.screen_model, "text-summary");
+    assert.equal(hello.screen_model, "screen-test");
     assert.ok(update.session.tools.some((tool: any) => tool.name === "phone_screen"));
     const share = randomUUID();
     call.send({ type: "screen.start", share, mode: "guide", follow: false });
     call.send({ type: "ping" });
     await call.next(f => f.type === "pong");
+    await rt.next(f => f.item?.role === "system" && f.item.content[0].text.includes("已开启屏幕共享"));
     rt.send({ type: "response.function_call_arguments.done", call_id: "look", name: "phone_screen",
       arguments: JSON.stringify({ question: "设置在哪里？", action: "observe" }) });
     rt.send({ type: "response.done", response: { status: "completed" } });
@@ -382,7 +387,7 @@ test("dedicated OpenAI voice ignores the text provider, keeps separate credentia
     call.send({ type: "screen.frame", share, id: capture.id, jpeg: "/9j/2Q==" });
     const mark = await call.next(f => f.type === "screen.result");
     assert.equal(mark.target.label, "设置");
-    assert.equal(rt.images[0].auth, "Bearer sk-summary");
+    assert.equal(rt.images[0].auth, "Bearer sk-screen");
     assert.equal(rt.images[0].body.store, false);
     assert.equal(rt.images[0].body.input[1].content[1].image_url, "data:image/jpeg;base64,/9j/2Q==");
     call.send({ type: "screen.ack", share, id: capture.id, status: "marked" });

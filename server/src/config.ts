@@ -58,6 +58,7 @@ export function settings(env = process.env) {
     voiceGraceMs: integer(env.PI_BOT_VOICE_GRACE_MS, 15000, 200, 120000),
     /** Dedicated voice model leaves the Bot text/summary model unchanged. */
     voiceModelId: z.string().uuid().optional().parse(env.PI_BOT_VOICE_MODEL_ID || undefined),
+    screenModelId: z.string().uuid().optional().parse(env.PI_BOT_SCREEN_MODEL_ID || undefined),
     voiceProtocol: z.enum(["grok", "openai"]).parse(env.PI_BOT_VOICE_PROTOCOL ?? "grok"),
     /** Same-host realtime endpoint override, including proxy deployments. */
     voiceRealtimeUrl: env.PI_BOT_VOICE_REALTIME_URL?.trim() || undefined,

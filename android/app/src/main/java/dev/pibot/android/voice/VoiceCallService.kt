@@ -59,6 +59,8 @@ class VoiceCallService : Service() {
     private var attempts = 0
     @Volatile private var writtenSamples = 0
     @Volatile private var sawPlayback = false
+    @Volatile private var protectSpeaker = true
+    @Volatile private var writing = false
     private val echo = PlaybackEchoGate()
     private val audioLock = Any()
 
@@ -70,6 +72,14 @@ class VoiceCallService : Service() {
                 if (botId == null) { stopSelf(); return START_NOT_STICKY }
                 hangup()
                 return START_NOT_STICKY
+            }
+            ACTION_INTERRUPT, ACTION_PROTECT -> {
+                if (botId == null) { stopSelf(); return START_NOT_STICKY }
+                if (intent.action == ACTION_INTERRUPT) {
+                    sendJson("""{"type":"barge"}""")
+                    clearPlayback()
+                } else protectSpeaker = intent.getBooleanExtra("protect", true)
+                return START_STICKY
             }
             ACTION_MUTE -> {
                 setMuted(intent.getBooleanExtra(EXTRA_MUTED, false))
@@ -171,7 +181,7 @@ class VoiceCallService : Service() {
             val read = record.read(buffer, 0, buffer.size)
             if (read <= 0) continue
             if (muted) continue
-            val input = echo.mic(buffer.copyOf(read), playing(), SystemClock.elapsedRealtime())
+            val input = echo.mic(buffer.copyOf(read), playing(), SystemClock.elapsedRealtime(), protectSpeaker)
             if (muted || !running.get()) continue
             if (input.interrupt) {
                 sendJson("""{"type":"barge"}""")
@@ -183,7 +193,7 @@ class VoiceCallService : Service() {
 
     private fun playing(): Boolean {
         val track = player ?: return false
-        return writtenSamples - track.playbackHeadPosition > 800
+        return writing || writtenSamples - track.playbackHeadPosition > 0
     }
 
     private val playbackWatch = object : Runnable {
@@ -200,10 +210,15 @@ class VoiceCallService : Service() {
         synchronized(audioLock) {
             val track = player ?: return
             val data = bytes.toByteArray()
-            echo.playback(data, SystemClock.elapsedRealtime())
-            val wrote = track.write(data, 0, data.size)
-            if (wrote > 0) writtenSamples += wrote / 2
-            sawPlayback = true
+            // AudioTrack.write blocks until the buffer has room. Audio can already be
+            // audible before it returns and writtenSamples has been updated.
+            writing = true
+            try {
+                echo.playback(data, SystemClock.elapsedRealtime())
+                val wrote = track.write(data, 0, data.size)
+                if (wrote > 0) writtenSamples += wrote / 2
+                sawPlayback = true
+            } finally { writing = false }
         }
     }
 
@@ -346,6 +361,14 @@ class VoiceCallService : Service() {
 
     companion object {
         const val ACTION_HANGUP = "dev.pibot.android.voice.HANGUP"
+        private const val ACTION_INTERRUPT = "dev.pibot.android.voice.INTERRUPT"
+        private const val ACTION_PROTECT = "dev.pibot.android.voice.PROTECT"
+        fun interrupt(context: Context) {
+            context.startService(Intent(context, VoiceCallService::class.java).setAction(ACTION_INTERRUPT))
+        }
+        fun protect(context: Context, enabled: Boolean) {
+            context.startService(Intent(context, VoiceCallService::class.java).setAction(ACTION_PROTECT).putExtra("protect", enabled))
+        }
         const val ACTION_MUTE = "dev.pibot.android.voice.MUTE"
         const val EXTRA_BOT = "bot"
         const val EXTRA_MUTED = "muted"

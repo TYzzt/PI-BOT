@@ -35,7 +35,15 @@ internal class PlaybackEchoGate {
         lastOutput = -10000L
     }
 
-    @Synchronized fun mic(pcm: ByteArray, playing: Boolean, now: Long): Decision {
+    @Synchronized fun mic(pcm: ByteArray, playing: Boolean, now: Long, protectSpeaker: Boolean = false): Decision {
+        // A device may apply nonlinear speaker processing, leaving no usable correlation.
+        // In protected mode never forward speaker output, even during the onset grace period.
+        if (protectSpeaker && (playing || now - lastOutput <= 360)) {
+            if (playing) lastOutput = now
+            onset = null
+            nearUntil = -1L
+            return Decision(ByteArray(pcm.size))
+        }
         if (playing) lastOutput = now
         if (now < nearUntil || (!playing && now - lastOutput > 260)) {
             val output = onset?.plus(pcm) ?: pcm

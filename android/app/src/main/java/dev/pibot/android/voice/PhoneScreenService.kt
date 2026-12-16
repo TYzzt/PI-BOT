@@ -163,7 +163,11 @@ class PhoneScreenService : Service() {
         val id = event.text("id") ?: return
         when (event.text("type")) {
             "screen.capture" -> {
-                if (pending != null || !usable()) { send("unavailable", id); return }
+                if (pending != null || !usable()) {
+                    if (!usable()) report("共享的应用不可见，请切回该应用")
+                    send("unavailable", id)
+                    return
+                }
                 pending = id
                 overlay?.reset()
                 markedUntil = 0L
@@ -172,7 +176,7 @@ class PhoneScreenService : Service() {
             }
             "screen.cancel" -> if (pending == id) {
                 clearPending()
-                event.text("error")?.let { ScreenLink.state.value = ScreenLink.state.value.copy(message = it.take(100)) }
+                report(event.text("error") ?: "本次看屏已取消")
             }
             "screen.result" -> if (pending == id && waitingResult) {
                 waitingResult = false
@@ -181,14 +185,23 @@ class PhoneScreenService : Service() {
         }
     }
 
-    private fun capture(id: String) {
+    private fun report(message: String) {
+        ScreenLink.state.value = ScreenLink.state.value.copy(message = message.take(100))
+        if (pending == null) overlay?.hint(message.take(36))
+    }
+
+    private fun capture(id: String, retries: Int = 6) {
         val image = latest
-        if (!usable() || image == null) { ack("stale"); return }
+        if (usable() && image == null && retries > 0) {
+            main.postDelayed({ if (pending == id) capture(id, retries - 1) }, 120)
+            return
+        }
+        if (!usable() || image == null) { ack("stale"); report("没有可见画面，请切回共享的应用"); return }
         window = PhoneActionService.window()
         sentAt = SystemClock.elapsedRealtime()
         nextChange = sentAt + 6500
         baseline = signature(image)
-        if (baseline!!.all { it < 6 }) { ack("stale"); return }
+        if (baseline!!.all { it < 6 }) { ack("stale"); report("画面全黑，应用可能禁止录屏"); return }
         val bitmap = runCatching {
             val plane = image.planes[0]
             val padded = Bitmap.createBitmap(plane.rowStride / plane.pixelStride, image.height, Bitmap.Config.ARGB_8888)
@@ -212,8 +225,13 @@ class PhoneScreenService : Service() {
                 null
             } finally { bitmap.recycle() }
             if (pending != id || ended) return@launch
-            if (jpeg == null || !fresh() || !send("frame", id) { put("jpeg", jpeg) }) ack("stale")
-            else waitingResult = true
+            if (jpeg == null || !usable() || (mode != "observe" && !fresh()) || !send("frame", id) { put("jpeg", jpeg) }) {
+                ack("stale")
+                report("未发送截图，请保持画面稳定后再问")
+            } else {
+                waitingResult = true
+                report("已发送截图，正在分析")
+            }
         }
     }
 
@@ -234,7 +252,14 @@ class PhoneScreenService : Service() {
     }
 
     private fun result(event: JsonObject) {
-        if (!fresh()) { ack("stale"); return }
+        // A read-only answer describes the requested snapshot. A video or animated
+        // call UI may have changed since then. Never reuse its coordinates.
+        if (mode == "observe" && usable() && event.text("action") == "observe") {
+            ack("read")
+            report("刚才的截图 · " + event.text("answer").orEmpty())
+            return
+        }
+        if (!fresh()) { ack("stale"); report("画面已变化，未标注或操作"); return }
         val obj = event["target"] as? JsonObject
         val target = obj?.let {
             ScreenTarget(it.text("x")?.toFloatOrNull() ?: Float.NaN, it.text("y")?.toFloatOrNull() ?: Float.NaN, it.text("label").orEmpty())
