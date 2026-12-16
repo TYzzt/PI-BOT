@@ -12,8 +12,8 @@ android {
         applicationId = "dev.pibot.android"
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.environmentVariable("PI_BOT_BUILD_NUMBER").orNull?.toInt() ?: 3
-        versionName = providers.environmentVariable("PI_BOT_VERSION").orNull ?: "0.3.0"
+        versionCode = providers.environmentVariable("PI_BOT_BUILD_NUMBER").orNull?.toInt() ?: 4
+        versionName = providers.environmentVariable("PI_BOT_VERSION").orNull ?: "0.3.1"
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://10.0.2.2:8000\"")
     }
 
